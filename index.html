@@ -18,7 +18,14 @@
     <script type="text/babel">
         const { useState, useEffect } = React;
         
-        // Icônes simplifiées
+        // Configuration Azure Storage
+        const STORAGE_CONFIG = {
+            accountName: 'stclr365appbec001',
+            sasToken: 'sv=2025-07-05&ss=t&srt=co&se=2027-01-11T09%3A40%3A05Z&sp=rwdlac&sig=wdzIyMZ5BJHGKuakfmKEp3rrpQKXnkDqvrmt9qMxlD4%3D',
+            tableName: 'PSCoachProgress'
+        };
+        
+        // Icônes
         const Trophy = () => <span style={{fontSize: '24px'}}>🏆</span>;
         const Target = () => <span style={{fontSize: '24px'}}>🎯</span>;
         const Bell = () => <span style={{fontSize: '24px'}}>🔔</span>;
@@ -26,13 +33,17 @@
         const Circle = () => <span style={{fontSize: '24px', color: '#d1d5db'}}>○</span>;
         const Zap = () => <span style={{fontSize: '24px'}}>⚡</span>;
         const BookOpen = () => <span style={{fontSize: '24px'}}>📚</span>;
+        const Cloud = () => <span style={{fontSize: '20px'}}>☁️</span>;
+        const Download = () => <span style={{fontSize: '20px'}}>⬇️</span>;
+        const Upload = () => <span style={{fontSize: '20px'}}>⬆️</span>;
         
         const PowerShellCoach = () => {
             const [userProfile, setUserProfile] = useState({
                 name: '',
                 level: 'debutant',
                 dailyGoal: 15,
-                notifTime: '09:00'
+                notifTime: '09:00',
+                userId: ''
             });
             
             const [currentWeek, setCurrentWeek] = useState(1);
@@ -40,6 +51,8 @@
             const [streak, setStreak] = useState(0);
             const [showSetup, setShowSetup] = useState(true);
             const [dailyChallenge, setDailyChallenge] = useState(null);
+            const [syncStatus, setSyncStatus] = useState('local'); // 'local', 'syncing', 'synced', 'error'
+            const [lastSync, setLastSync] = useState(null);
 
             const weeklyProgram = {
                 1: {
@@ -137,7 +150,78 @@
                 "Comment ajouter un membre à un groupe Azure AD ?"
             ];
 
+            // Azure Table Storage Functions
+            const syncToCloud = async (data) => {
+                if (!userProfile.userId) return false;
+                
+                setSyncStatus('syncing');
+                try {
+                    const url = `https://${STORAGE_CONFIG.accountName}.table.core.windows.net/${STORAGE_CONFIG.tableName}(PartitionKey='user',RowKey='${userProfile.userId}')?${STORAGE_CONFIG.sasToken}`;
+                    
+                    const entity = {
+                        PartitionKey: 'user',
+                        RowKey: userProfile.userId,
+                        profile: JSON.stringify(data.profile),
+                        completed: JSON.stringify(data.completed),
+                        streak: data.streak,
+                        week: data.week,
+                        lastUpdate: new Date().toISOString()
+                    };
+                    
+                    const response = await fetch(url, {
+                        method: 'PUT',
+                        headers: {
+                            'Content-Type': 'application/json',
+                            'Accept': 'application/json;odata=nometadata'
+                        },
+                        body: JSON.stringify(entity)
+                    });
+                    
+                    if (response.ok) {
+                        setSyncStatus('synced');
+                        setLastSync(new Date());
+                        return true;
+                    } else {
+                        setSyncStatus('error');
+                        return false;
+                    }
+                } catch (error) {
+                    console.error('Erreur sync:', error);
+                    setSyncStatus('error');
+                    return false;
+                }
+            };
+
+            const loadFromCloud = async (userId) => {
+                try {
+                    const url = `https://${STORAGE_CONFIG.accountName}.table.core.windows.net/${STORAGE_CONFIG.tableName}(PartitionKey='user',RowKey='${userId}')?${STORAGE_CONFIG.sasToken}`;
+                    
+                    const response = await fetch(url, {
+                        method: 'GET',
+                        headers: {
+                            'Accept': 'application/json;odata=nometadata'
+                        }
+                    });
+                    
+                    if (response.ok) {
+                        const entity = await response.json();
+                        return {
+                            profile: JSON.parse(entity.profile),
+                            completed: JSON.parse(entity.completed),
+                            streak: entity.streak,
+                            week: entity.week,
+                            lastUpdate: entity.lastUpdate
+                        };
+                    }
+                    return null;
+                } catch (error) {
+                    console.error('Erreur chargement:', error);
+                    return null;
+                }
+            };
+
             useEffect(() => {
+                // Charger depuis localStorage d'abord
                 const savedData = localStorage.getItem('psCoachData');
                 if (savedData) {
                     const data = JSON.parse(savedData);
@@ -146,6 +230,20 @@
                     setStreak(data.streak || 0);
                     setCurrentWeek(data.week || 1);
                     setShowSetup(false);
+                    
+                    // Tenter de charger depuis le cloud si userId existe
+                    if (data.profile && data.profile.userId) {
+                        loadFromCloud(data.profile.userId).then(cloudData => {
+                            if (cloudData) {
+                                setUserProfile(cloudData.profile);
+                                setCompletedLabs(cloudData.completed);
+                                setStreak(cloudData.streak);
+                                setCurrentWeek(cloudData.week);
+                                setSyncStatus('synced');
+                                setLastSync(new Date(cloudData.lastUpdate));
+                            }
+                        });
+                    }
                 }
                 
                 const today = new Date().toDateString();
@@ -157,7 +255,7 @@
                 }
             }, []);
 
-            const saveProgress = (profile, completed, currentStreak, week) => {
+            const saveProgress = async (profile, completed, currentStreak, week) => {
                 const data = {
                     profile,
                     completed,
@@ -165,17 +263,31 @@
                     week,
                     lastUpdate: new Date().toISOString()
                 };
+                
+                // Sauvegarder en local
                 localStorage.setItem('psCoachData', JSON.stringify(data));
+                
+                // Sync vers le cloud
+                if (profile.userId) {
+                    await syncToCloud(data);
+                }
             };
 
-            const handleSetupComplete = () => {
+            const handleSetupComplete = async () => {
+                // Générer un userId unique si pas fourni
+                const userId = userProfile.userId || `user_${Date.now()}_${Math.random().toString(36).substr(2, 9)}`;
+                const updatedProfile = { ...userProfile, userId };
+                
+                setUserProfile(updatedProfile);
                 setShowSetup(false);
-                saveProgress(userProfile, {}, 0, 1);
+                
                 const randomChallenge = dailyChallenges[Math.floor(Math.random() * dailyChallenges.length)];
                 setDailyChallenge(randomChallenge);
+                
+                await saveProgress(updatedProfile, {}, 0, 1);
             };
 
-            const toggleLabComplete = (labId) => {
+            const toggleLabComplete = async (labId) => {
                 const newCompleted = { ...completedLabs };
                 if (newCompleted[labId]) {
                     delete newCompleted[labId];
@@ -185,7 +297,7 @@
                     setStreak(newStreak);
                 }
                 setCompletedLabs(newCompleted);
-                saveProgress(userProfile, newCompleted, Object.keys(newCompleted).length, currentWeek);
+                await saveProgress(userProfile, newCompleted, Object.keys(newCompleted).length, currentWeek);
             };
 
             const getProgressPercentage = () => {
@@ -200,6 +312,53 @@
                     case 'moyen': return 'bg-yellow-100 text-yellow-800';
                     case 'difficile': return 'bg-red-100 text-red-800';
                     default: return 'bg-gray-100 text-gray-800';
+                }
+            };
+
+            const exportProgress = () => {
+                const data = {
+                    profile: userProfile,
+                    completed: completedLabs,
+                    streak,
+                    week: currentWeek,
+                    exportDate: new Date().toISOString()
+                };
+                
+                const blob = new Blob([JSON.stringify(data, null, 2)], { type: 'application/json' });
+                const url = URL.createObjectURL(blob);
+                const a = document.createElement('a');
+                a.href = url;
+                a.download = `pscoach-backup-${new Date().toISOString().split('T')[0]}.json`;
+                a.click();
+            };
+
+            const importProgress = (e) => {
+                const file = e.target.files[0];
+                if (!file) return;
+                
+                const reader = new FileReader();
+                reader.onload = async (event) => {
+                    try {
+                        const data = JSON.parse(event.target.result);
+                        setUserProfile(data.profile);
+                        setCompletedLabs(data.completed);
+                        setStreak(data.streak);
+                        setCurrentWeek(data.week);
+                        await saveProgress(data.profile, data.completed, data.streak, data.week);
+                        alert('Progression importée avec succès !');
+                    } catch (error) {
+                        alert('Erreur lors de l\'import du fichier');
+                    }
+                };
+                reader.readAsText(file);
+            };
+
+            const getSyncStatusDisplay = () => {
+                switch(syncStatus) {
+                    case 'syncing': return { text: 'Synchronisation...', color: 'text-yellow-600', icon: '🔄' };
+                    case 'synced': return { text: 'Synchronisé', color: 'text-green-600', icon: '✓' };
+                    case 'error': return { text: 'Erreur sync', color: 'text-red-600', icon: '⚠️' };
+                    default: return { text: 'Local uniquement', color: 'text-gray-500', icon: '💾' };
                 }
             };
 
@@ -221,6 +380,19 @@
                                     <input type="text" placeholder="Jean" value={userProfile.name}
                                         onChange={(e) => setUserProfile({...userProfile, name: e.target.value})}
                                         className="w-full px-4 py-3 border border-gray-300 rounded-lg focus:ring-2 focus:ring-blue-500 focus:border-transparent" />
+                                </div>
+
+                                <div>
+                                    <label className="block text-sm font-semibold text-gray-700 mb-2">
+                                        Code personnel (optionnel) 
+                                        <span className="text-xs text-gray-500 ml-2">Pour sync entre appareils</span>
+                                    </label>
+                                    <input type="text" placeholder="mon-code-unique" value={userProfile.userId}
+                                        onChange={(e) => setUserProfile({...userProfile, userId: e.target.value})}
+                                        className="w-full px-4 py-3 border border-gray-300 rounded-lg focus:ring-2 focus:ring-blue-500 focus:border-transparent" />
+                                    <p className="text-xs text-gray-500 mt-1">
+                                        💡 Garde ce code secret ! Il te permettra de retrouver ta progression sur n'importe quel appareil
+                                    </p>
                                 </div>
 
                                 <div>
@@ -263,6 +435,8 @@
                 );
             }
 
+            const syncStatusDisplay = getSyncStatusDisplay();
+
             return (
                 <div className="min-h-screen bg-gradient-to-br from-blue-50 to-indigo-100 p-6">
                     <div className="max-w-6xl mx-auto">
@@ -271,6 +445,16 @@
                                 <div>
                                     <h1 className="text-3xl font-bold text-gray-800">Salut {userProfile.name || 'Champion'} ! 👋</h1>
                                     <p className="text-gray-600 mt-1">Prêt pour ta session PowerShell du jour ?</p>
+                                    <div className="flex items-center gap-4 mt-2">
+                                        <span className={`text-xs ${syncStatusDisplay.color} flex items-center gap-1`}>
+                                            {syncStatusDisplay.icon} {syncStatusDisplay.text}
+                                        </span>
+                                        {lastSync && (
+                                            <span className="text-xs text-gray-500">
+                                                Dernière sync: {lastSync.toLocaleTimeString('fr-FR', { hour: '2-digit', minute: '2-digit' })}
+                                            </span>
+                                        )}
+                                    </div>
                                 </div>
                                 <div className="flex gap-4">
                                     <div className="text-center">
@@ -383,6 +567,42 @@
                                 <li>• Crée un dossier C:\PSLabs pour sauvegarder tes scripts</li>
                                 <li>• Challenge : 0 GUI pendant 1 semaine pour les tâches courantes</li>
                             </ul>
+                        </div>
+
+                        <div className="bg-white rounded-xl shadow-lg p-6 mt-6">
+                            <h3 className="text-lg font-bold text-gray-800 mb-4 flex items-center gap-2">
+                                <Cloud /> Gestion de ta progression
+                            </h3>
+                            <div className="flex flex-wrap gap-3">
+                                <button onClick={exportProgress}
+                                    className="flex items-center gap-2 px-4 py-2 bg-blue-500 hover:bg-blue-600 text-white rounded-lg transition-colors">
+                                    <Download /> Exporter backup
+                                </button>
+                                <label className="flex items-center gap-2 px-4 py-2 bg-green-500 hover:bg-green-600 text-white rounded-lg cursor-pointer transition-colors">
+                                    <Upload /> Importer backup
+                                    <input type="file" accept=".json" onChange={importProgress} className="hidden" />
+                                </label>
+                                <button onClick={() => syncToCloud({
+                                    profile: userProfile,
+                                    completed: completedLabs,
+                                    streak,
+                                    week: currentWeek
+                                })}
+                                    disabled={!userProfile.userId}
+                                    className="flex items-center gap-2 px-4 py-2 bg-purple-500 hover:bg-purple-600 text-white rounded-lg transition-colors disabled:opacity-50 disabled:cursor-not-allowed">
+                                    <Cloud /> Forcer sync cloud
+                                </button>
+                            </div>
+                            {userProfile.userId && (
+                                <div className="mt-4 p-3 bg-blue-50 border-l-4 border-blue-500 rounded">
+                                    <p className="text-sm text-gray-700">
+                                        <strong>Ton code:</strong> <code className="bg-gray-200 px-2 py-1 rounded">{userProfile.userId}</code>
+                                    </p>
+                                    <p className="text-xs text-gray-600 mt-1">
+                                        Utilise ce code sur un autre appareil pour retrouver ta progression
+                                    </p>
+                                </div>
+                            )}
                         </div>
 
                         <div className="text-center mt-6">
