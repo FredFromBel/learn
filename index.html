@@ -1,0 +1,435 @@
+import React, { useState, useEffect } from 'react';
+import { Trophy, Target, Code, BookOpen, Zap, CheckCircle2, Circle, Bell, Calendar } from 'lucide-react';
+
+const PowerShellCoach = () => {
+  const [userProfile, setUserProfile] = useState({
+    name: '',
+    level: 'debutant',
+    dailyGoal: 15,
+    notifTime: '09:00'
+  });
+  
+  const [currentWeek, setCurrentWeek] = useState(1);
+  const [completedLabs, setCompletedLabs] = useState({});
+  const [streak, setStreak] = useState(0);
+  const [showSetup, setShowSetup] = useState(true);
+  const [dailyChallenge, setDailyChallenge] = useState(null);
+
+  const weeklyProgram = {
+    1: {
+      theme: "Fondamentaux PowerShell",
+      labs: [
+        { id: 1, title: "Get-Command et Get-Help", difficulty: "facile", time: "15 min", 
+          task: "Trouve toutes les commandes liées aux utilisateurs Azure AD (Get-Command *User*). Utilise Get-Help sur 3 commandes et note leurs paramètres principaux.",
+          hint: "Get-Command *MgUser* | Select-Object Name" },
+        { id: 2, title: "Variables et Types", difficulty: "facile", time: "15 min",
+          task: "Crée une variable $users avec Get-MgUser. Affiche le type avec $users.GetType(). Compte le nombre d'utilisateurs avec .Count",
+          hint: "$users = Get-MgUser -Top 10" },
+        { id: 3, title: "Pipeline basique", difficulty: "moyen", time: "20 min",
+          task: "Liste tous les utilisateurs, filtre ceux dont le nom commence par 'A', sélectionne DisplayName et UPN, exporte en CSV",
+          hint: "Get-MgUser | Where-Object | Select-Object | Export-Csv" },
+        { id: 4, title: "Boucles ForEach", difficulty: "moyen", time: "20 min",
+          task: "Récupère 5 VMs Azure. Avec ForEach, affiche 'VM [nom] est [statut]' pour chacune",
+          hint: "foreach ($vm in $vms) { Write-Host ... }" },
+        { id: 5, title: "Conditions If/Else", difficulty: "moyen", time: "25 min",
+          task: "Vérifie si une VM est démarrée. Si oui, affiche en vert. Si non, affiche en rouge et compte les VMs arrêtées",
+          hint: "if ($vm.PowerState -eq 'VM running') { Write-Host -ForegroundColor Green }" }
+      ]
+    },
+    2: {
+      theme: "Azure AD / Entra ID",
+      labs: [
+        { id: 6, title: "Connexion et contexte", difficulty: "facile", time: "10 min",
+          task: "Connecte-toi à Microsoft Graph avec les scopes User.Read.All et Group.Read.All. Vérifie ton contexte avec Get-MgContext",
+          hint: "Connect-MgGraph -Scopes 'User.Read.All','Group.Read.All'" },
+        { id: 7, title: "Gestion utilisateurs", difficulty: "moyen", time: "20 min",
+          task: "Liste les utilisateurs désactivés, compte-les, exporte leur DisplayName, UPN et date de dernière connexion en CSV",
+          hint: "Get-MgUser -Filter \"accountEnabled eq false\" -Property SignInActivity" },
+        { id: 8, title: "Gestion des groupes", difficulty: "moyen", time: "25 min",
+          task: "Trouve tous les groupes contenant 'IT'. Pour chaque groupe, affiche le nom et le nombre de membres",
+          hint: "Get-MgGroupMember -GroupId $group.Id | Measure-Object" },
+        { id: 9, title: "Création en masse", difficulty: "difficile", time: "30 min",
+          task: "Crée un CSV avec 3 utilisateurs test. Lis le CSV et crée les utilisateurs en PowerShell avec une boucle",
+          hint: "Import-Csv | ForEach-Object { New-MgUser ... }" },
+        { id: 10, title: "Rapport de licenses", difficulty: "difficile", time: "30 min",
+          task: "Génère un rapport : pour chaque license M365, compte combien d'utilisateurs l'ont assignée. Export en CSV",
+          hint: "Get-MgSubscribedSku | Select SkuPartNumber, ConsumedUnits" }
+      ]
+    },
+    3: {
+      theme: "Azure Resources",
+      labs: [
+        { id: 11, title: "Inventaire Azure", difficulty: "moyen", time: "20 min",
+          task: "Liste toutes tes Resource Groups avec le nombre de ressources dans chacune",
+          hint: "Get-AzResourceGroup | ForEach-Object { Get-AzResource -ResourceGroupName ... }" },
+        { id: 12, title: "Gestion des VMs", difficulty: "moyen", time: "25 min",
+          task: "Crée un script qui démarre toutes les VMs arrêtées d'un RG spécifique et affiche le statut",
+          hint: "Get-AzVM -Status | Where-Object PowerState -eq 'VM deallocated'" },
+        { id: 13, title: "Tags et organisation", difficulty: "moyen", time: "25 min",
+          task: "Liste toutes les ressources sans tag 'Environment'. Ajoute le tag 'Environment=Dev' à une ressource test",
+          hint: "Get-AzResource | Where-Object { -not $_.Tags.Environment }" },
+        { id: 14, title: "Storage Accounts", difficulty: "difficile", time: "30 min",
+          task: "Liste tous les Storage Accounts. Pour chacun, vérifie si le HTTPS est obligatoire et génère un rapport",
+          hint: "Get-AzStorageAccount | Select-Object StorageAccountName, EnableHttpsTrafficOnly" },
+        { id: 15, title: "Coûts et monitoring", difficulty: "difficile", time: "35 min",
+          task: "Récupère la taille de toutes les VMs d'un RG. Estime le coût mensuel (recherche les prix par taille)",
+          hint: "Get-AzVM | Select-Object Name, @{N='Size';E={$_.HardwareProfile.VmSize}}" }
+      ]
+    },
+    4: {
+      theme: "Automatisation & Scripts",
+      labs: [
+        { id: 16, title: "Fonctions réutilisables", difficulty: "moyen", time: "25 min",
+          task: "Crée une fonction Get-InactiveUsers qui prend un paramètre $Days et retourne les users inactifs depuis X jours",
+          hint: "function Get-InactiveUsers { param([int]$Days) ... }" },
+        { id: 17, title: "Gestion d'erreurs", difficulty: "moyen", time: "25 min",
+          task: "Crée un script qui tente de démarrer une VM. Utilise Try/Catch pour gérer les erreurs proprement",
+          hint: "try { Start-AzVM ... } catch { Write-Error $_.Exception.Message }" },
+        { id: 18, title: "Paramètres avancés", difficulty: "difficile", time: "30 min",
+          task: "Crée un script avec paramètres obligatoires, validation, et aide. Ex: Get-UserReport -Department <nom>",
+          hint: "[CmdletBinding()] param([Parameter(Mandatory=$true)] [string]$Department)" },
+        { id: 19, title: "Scheduled Tasks", difficulty: "difficile", time: "35 min",
+          task: "Crée un script de backup quotidien (liste users en CSV). Documente comment le programmer avec Task Scheduler",
+          hint: "Utilise Export-Csv avec timestamp dans le nom de fichier" },
+        { id: 20, title: "Module personnel", difficulty: "difficile", time: "40 min",
+          task: "Crée ton module .psm1 avec 3 fonctions utiles. Importe-le et teste les fonctions",
+          hint: "New-ModuleManifest, Export-ModuleMember" }
+      ]
+    }
+  };
+
+  const dailyChallenges = [
+    "Trouve la commande pour lister les rôles Azure AD d'un utilisateur",
+    "Quelle propriété indique la dernière connexion d'un utilisateur ?",
+    "Comment filtrer les résultats avec Where-Object vs -Filter ?",
+    "Quelle est la différence entre Get-AzVM et Get-AzVM -Status ?",
+    "Comment créer un mot de passe sécurisé en PowerShell ?",
+    "Quelle commande permet de se connecter à Exchange Online ?",
+    "Comment paginer les résultats de Get-MgUser (récupérer tous les users) ?",
+    "Comment exécuter une commande sur plusieurs VMs en parallèle ?",
+    "Quelle est la syntaxe pour un Select-Object avec propriété calculée ?",
+    "Comment ajouter un membre à un groupe Azure AD ?"
+  ];
+
+  useEffect(() => {
+    const savedData = localStorage.getItem('psCoachData');
+    if (savedData) {
+      const data = JSON.parse(savedData);
+      setUserProfile(data.profile || userProfile);
+      setCompletedLabs(data.completed || {});
+      setStreak(data.streak || 0);
+      setCurrentWeek(data.week || 1);
+      setShowSetup(false);
+    }
+    
+    const today = new Date().toDateString();
+    const lastChallenge = localStorage.getItem('lastDailyChallenge');
+    if (lastChallenge !== today) {
+      const randomChallenge = dailyChallenges[Math.floor(Math.random() * dailyChallenges.length)];
+      setDailyChallenge(randomChallenge);
+      localStorage.setItem('lastDailyChallenge', today);
+    }
+  }, []);
+
+  const saveProgress = (profile, completed, currentStreak, week) => {
+    const data = {
+      profile,
+      completed,
+      streak: currentStreak,
+      week,
+      lastUpdate: new Date().toISOString()
+    };
+    localStorage.setItem('psCoachData', JSON.stringify(data));
+  };
+
+  const handleSetupComplete = () => {
+    setShowSetup(false);
+    saveProgress(userProfile, {}, 0, 1);
+    const randomChallenge = dailyChallenges[Math.floor(Math.random() * dailyChallenges.length)];
+    setDailyChallenge(randomChallenge);
+  };
+
+  const toggleLabComplete = (labId) => {
+    const newCompleted = { ...completedLabs };
+    if (newCompleted[labId]) {
+      delete newCompleted[labId];
+    } else {
+      newCompleted[labId] = new Date().toISOString();
+      const newStreak = Object.keys(newCompleted).length;
+      setStreak(newStreak);
+    }
+    setCompletedLabs(newCompleted);
+    saveProgress(userProfile, newCompleted, Object.keys(newCompleted).length, currentWeek);
+  };
+
+  const getProgressPercentage = () => {
+    const currentWeekLabs = weeklyProgram[currentWeek].labs;
+    const completed = currentWeekLabs.filter(lab => completedLabs[lab.id]).length;
+    return Math.round((completed / currentWeekLabs.length) * 100);
+  };
+
+  const getDifficultyColor = (difficulty) => {
+    switch(difficulty) {
+      case 'facile': return 'bg-green-100 text-green-800';
+      case 'moyen': return 'bg-yellow-100 text-yellow-800';
+      case 'difficile': return 'bg-red-100 text-red-800';
+      default: return 'bg-gray-100 text-gray-800';
+    }
+  };
+
+  if (showSetup) {
+    return (
+      <div className="min-h-screen bg-gradient-to-br from-blue-50 to-indigo-100 p-6">
+        <div className="max-w-2xl mx-auto bg-white rounded-xl shadow-lg p-8">
+          <div className="text-center mb-8">
+            <div className="inline-flex items-center justify-center w-16 h-16 bg-blue-500 rounded-full mb-4">
+              <Zap className="w-8 h-8 text-white" />
+            </div>
+            <h1 className="text-3xl font-bold text-gray-800 mb-2">Bienvenue dans ton Coach PowerShell</h1>
+            <p className="text-gray-600">Configure ton parcours d'apprentissage personnalisé</p>
+          </div>
+
+          <div className="space-y-6">
+            <div>
+              <label className="block text-sm font-semibold text-gray-700 mb-2">
+                Ton prénom
+              </label>
+              <input
+                type="text"
+                placeholder="Jean"
+                value={userProfile.name}
+                onChange={(e) => setUserProfile({...userProfile, name: e.target.value})}
+                className="w-full px-4 py-3 border border-gray-300 rounded-lg focus:ring-2 focus:ring-blue-500 focus:border-transparent"
+              />
+            </div>
+
+            <div>
+              <label className="block text-sm font-semibold text-gray-700 mb-2">
+                Ton niveau actuel PowerShell
+              </label>
+              <select
+                value={userProfile.level}
+                onChange={(e) => setUserProfile({...userProfile, level: e.target.value})}
+                className="w-full px-4 py-3 border border-gray-300 rounded-lg focus:ring-2 focus:ring-blue-500"
+              >
+                <option value="debutant">Débutant (j'utilise rarement PS)</option>
+                <option value="intermediaire">Intermédiaire (je connais les bases)</option>
+                <option value="avance">Avancé (je veux me perfectionner)</option>
+              </select>
+            </div>
+
+            <div>
+              <label className="block text-sm font-semibold text-gray-700 mb-2">
+                Temps quotidien disponible
+              </label>
+              <select
+                value={userProfile.dailyGoal}
+                onChange={(e) => setUserProfile({...userProfile, dailyGoal: parseInt(e.target.value)})}
+                className="w-full px-4 py-3 border border-gray-300 rounded-lg focus:ring-2 focus:ring-blue-500"
+              >
+                <option value="10">10 minutes/jour</option>
+                <option value="15">15 minutes/jour</option>
+                <option value="20">20 minutes/jour</option>
+                <option value="30">30 minutes/jour</option>
+              </select>
+            </div>
+
+            <div>
+              <label className="block text-sm font-semibold text-gray-700 mb-2">
+                Heure de rappel quotidien
+              </label>
+              <input
+                type="time"
+                value={userProfile.notifTime}
+                onChange={(e) => setUserProfile({...userProfile, notifTime: e.target.value})}
+                className="w-full px-4 py-3 border border-gray-300 rounded-lg focus:ring-2 focus:ring-blue-500"
+              />
+            </div>
+
+            <button
+              onClick={handleSetupComplete}
+              className="w-full bg-blue-500 hover:bg-blue-600 text-white font-semibold py-4 rounded-lg transition-colors flex items-center justify-center gap-2"
+            >
+              <Zap className="w-5 h-5" />
+              Commencer mon parcours
+            </button>
+          </div>
+        </div>
+      </div>
+    );
+  }
+
+  return (
+    <div className="min-h-screen bg-gradient-to-br from-blue-50 to-indigo-100 p-6">
+      <div className="max-w-6xl mx-auto">
+        {/* Header */}
+        <div className="bg-white rounded-xl shadow-lg p-6 mb-6">
+          <div className="flex items-center justify-between">
+            <div>
+              <h1 className="text-3xl font-bold text-gray-800">
+                Salut {userProfile.name || 'Champion'} ! 👋
+              </h1>
+              <p className="text-gray-600 mt-1">Prêt pour ta session PowerShell du jour ?</p>
+            </div>
+            <div className="flex gap-4">
+              <div className="text-center">
+                <div className="flex items-center gap-2 text-orange-500 font-bold text-2xl">
+                  <Trophy className="w-6 h-6" />
+                  {streak}
+                </div>
+                <p className="text-xs text-gray-600">Labs complétés</p>
+              </div>
+              <div className="text-center">
+                <div className="flex items-center gap-2 text-blue-500 font-bold text-2xl">
+                  <Target className="w-6 h-6" />
+                  {getProgressPercentage()}%
+                </div>
+                <p className="text-xs text-gray-600">Semaine {currentWeek}</p>
+              </div>
+            </div>
+          </div>
+        </div>
+
+        {/* Daily Challenge */}
+        {dailyChallenge && (
+          <div className="bg-gradient-to-r from-purple-500 to-pink-500 rounded-xl shadow-lg p-6 mb-6 text-white">
+            <div className="flex items-start gap-4">
+              <Bell className="w-8 h-8 flex-shrink-0 mt-1" />
+              <div>
+                <h3 className="text-xl font-bold mb-2">🎯 Challenge du jour</h3>
+                <p className="text-lg opacity-90">{dailyChallenge}</p>
+                <p className="text-sm opacity-75 mt-2">Prends 2 minutes pour chercher la réponse !</p>
+              </div>
+            </div>
+          </div>
+        )}
+
+        {/* Week Navigation */}
+        <div className="bg-white rounded-xl shadow-lg p-6 mb-6">
+          <div className="flex items-center justify-between mb-4">
+            <h2 className="text-xl font-bold text-gray-800">
+              Semaine {currentWeek} : {weeklyProgram[currentWeek].theme}
+            </h2>
+            <div className="flex gap-2">
+              {[1, 2, 3, 4].map(week => (
+                <button
+                  key={week}
+                  onClick={() => setCurrentWeek(week)}
+                  className={`px-4 py-2 rounded-lg font-semibold transition-colors ${
+                    currentWeek === week 
+                      ? 'bg-blue-500 text-white' 
+                      : 'bg-gray-100 text-gray-600 hover:bg-gray-200'
+                  }`}
+                >
+                  S{week}
+                </button>
+              ))}
+            </div>
+          </div>
+          
+          <div className="w-full bg-gray-200 rounded-full h-3">
+            <div 
+              className="bg-blue-500 h-3 rounded-full transition-all duration-500"
+              style={{ width: `${getProgressPercentage()}%` }}
+            />
+          </div>
+        </div>
+
+        {/* Labs List */}
+        <div className="space-y-4">
+          {weeklyProgram[currentWeek].labs.map((lab, index) => {
+            const isCompleted = completedLabs[lab.id];
+            return (
+              <div 
+                key={lab.id}
+                className={`bg-white rounded-xl shadow-lg p-6 transition-all ${
+                  isCompleted ? 'border-2 border-green-500' : 'hover:shadow-xl'
+                }`}
+              >
+                <div className="flex items-start gap-4">
+                  <button
+                    onClick={() => toggleLabComplete(lab.id)}
+                    className="flex-shrink-0 mt-1"
+                  >
+                    {isCompleted ? (
+                      <CheckCircle2 className="w-8 h-8 text-green-500" />
+                    ) : (
+                      <Circle className="w-8 h-8 text-gray-300 hover:text-blue-500" />
+                    )}
+                  </button>
+                  
+                  <div className="flex-grow">
+                    <div className="flex items-start justify-between mb-3">
+                      <div>
+                        <div className="flex items-center gap-3 mb-2">
+                          <span className="text-gray-500 font-semibold">Lab {index + 1}</span>
+                          <span className={`px-3 py-1 rounded-full text-xs font-semibold ${getDifficultyColor(lab.difficulty)}`}>
+                            {lab.difficulty}
+                          </span>
+                          <span className="text-gray-500 text-sm flex items-center gap-1">
+                            <Calendar className="w-4 h-4" />
+                            {lab.time}
+                          </span>
+                        </div>
+                        <h3 className="text-xl font-bold text-gray-800">{lab.title}</h3>
+                      </div>
+                    </div>
+                    
+                    <div className="bg-blue-50 border-l-4 border-blue-500 p-4 mb-3">
+                      <p className="text-sm font-semibold text-blue-900 mb-1">📋 Mission :</p>
+                      <p className="text-gray-700">{lab.task}</p>
+                    </div>
+                    
+                    <details className="mt-3">
+                      <summary className="cursor-pointer text-sm text-blue-600 hover:text-blue-800 font-semibold">
+                        💡 Besoin d'un coup de pouce ?
+                      </summary>
+                      <div className="mt-2 bg-yellow-50 border-l-4 border-yellow-500 p-3">
+                        <p className="text-sm text-gray-700 font-mono">{lab.hint}</p>
+                      </div>
+                    </details>
+                  </div>
+                </div>
+              </div>
+            );
+          })}
+        </div>
+
+        {/* Tips Section */}
+        <div className="bg-gradient-to-r from-green-500 to-teal-500 rounded-xl shadow-lg p-6 mt-6 text-white">
+          <h3 className="text-xl font-bold mb-3 flex items-center gap-2">
+            <BookOpen className="w-6 h-6" />
+            💪 Tips du Coach
+          </h3>
+          <ul className="space-y-2 text-sm">
+            <li>• Fais au moins 1 lab par jour, même si c'est rapide</li>
+            <li>• Tape les commandes toi-même, pas de copier-coller</li>
+            <li>• Utilise Get-Help dès que tu bloques</li>
+            <li>• Crée un dossier C:\PSLabs pour sauvegarder tes scripts</li>
+            <li>• Challenge : 0 GUI pendant 1 semaine pour les tâches courantes</li>
+          </ul>
+        </div>
+
+        {/* Reset Button */}
+        <div className="text-center mt-6">
+          <button
+            onClick={() => {
+              if (confirm('Réinitialiser ta progression ? Tu perdras tes labs complétés.')) {
+                localStorage.removeItem('psCoachData');
+                setCompletedLabs({});
+                setStreak(0);
+                setCurrentWeek(1);
+                setShowSetup(true);
+              }
+            }}
+            className="text-sm text-gray-500 hover:text-gray-700 underline"
+          >
+            Réinitialiser ma progression
+          </button>
+        </div>
+      </div>
+    </div>
+  );
+};
+
+export default PowerShellCoach;
